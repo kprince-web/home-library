@@ -1,0 +1,11 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /households/{hid} {
+      allow get, create, update: if hid.size() == 20;
+      match /{coll}/{id} {
+        allow read, write: if hid.size() == 20 && coll in ['items', 'lists'];
+      }
+    }
+  }
+}

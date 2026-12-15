@@ -94,6 +94,12 @@ main{padding-top:8px}
 .pill{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:light-dark(#e3efed,#173941);color:var(--ink);white-space:nowrap}
 .pill.o{background:var(--acc);color:#fff}
 .empty{text-align:center;padding:48px 16px}
+.hits{padding:12px 2px 0}
+.sync{display:flex;align-items:center;gap:8px;font-weight:600;margin:6px 0}
+.sync .dot{width:10px;height:10px;border-radius:50%;background:var(--mut);flex:none}
+.sync.on .dot{background:#2fbf71}.sync.bad .dot{background:#e5484d}
+.code{font:700 22px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;padding:14px 16px;border:1px dashed var(--line);border-radius:12px;background:var(--bg);text-align:center;margin:10px 0;user-select:all;-webkit-user-select:all}
+.lnk{background:none;border:0;padding:0;color:var(--acc);font:inherit;text-decoration:underline;cursor:pointer}
 .empty svg{width:120px;height:auto;margin-bottom:12px}
 
 /* lists */
@@ -235,7 +241,8 @@ function load(){
   return fix({name:'Home Library',items:samples(),lists:[{id:'l1',name:'Summer reading',ids:['s2','s4','s5'],sample:true},{id:'l2',name:'Family movie night',ids:['m1','m3','m2'],sample:true}]});
 }
 let S=load();
-function save(){
+function save(localOnly){
+  if(!localOnly&&typeof push==='function'){try{push()}catch(e){}}
   try{localStorage.setItem(KEY,JSON.stringify(S));canSave=true;return true}
   catch(e){canSave=false;toast("This browser won't save right now. Back up from Settings so nothing is lost.");return false}
 }
@@ -315,7 +322,7 @@ function counts(){
 function renderHero(){
   $('#libname').textContent=S.name;
   document.title=S.name;
-  $('#stats').textContent=S.items.length?counts():'Scan a book or DVD to start your shelf';
+  $('#stats').textContent=(S.items.length?counts():'Scan a book or DVD to start your shelf')+(SY.code?'  ·  Shared':'');
   const recent=[...S.items].sort((a,b)=>b.added-a.added).slice(0,36);
   $('#shelf').innerHTML=recent.map((it,i)=>`<button class="spine${it.type==='movie'?' mv':''}" data-act="open" data-id="${esc(it.id)}" style="background:${color(it)};height:${it.type==='movie'?150:120+hash(it.id)%62}px" title="${esc(it.title)}">${esc(it.title)}</button>`).join('')+(recent.length?'<span class="lean" aria-hidden="true"></span>':'');
 }
@@ -357,9 +364,13 @@ function renderLibrary(){
   </div><div id="results"></div>`;
   renderResults();
 }
-function filtered(src){
-  const u=S.ui,q=u.q.trim().toLowerCase();
-  return src.filter(i=>(u.type==='all'||i.type===u.type)&&(!u.genre||i.genre===u.genre)&&(!q||[i.title,i.creator,i.genre,i.notes,i.barcode,i.loanedTo,i.format].join(' ').toLowerCase().includes(q)));
+function norm(x){return String(x==null?'':x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[\u2018\u2019\u201b\u2032`]/g,"'").replace(/[\u201c\u201d\u2033]/g,'"').replace(/[\u2010-\u2015]/g,'-').toLowerCase()}
+function hay(i){const t=norm([i.title,i.creator,i.genre,i.notes,i.barcode,i.loanedTo,i.format,i.year,i.type==='movie'?'movie dvd film':'book',STATUS[i.status]].join(' '));return t+' '+t.replace(/[^a-z0-9 ]+/g,'')+' '+String(i.barcode||'').replace(/\D/g,'')}
+function terms(){return norm(S.ui.q).split(/\s+/).map(w=>w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g,'')).filter(Boolean).map(w=>/^[\d-]+$/.test(w)?w.replace(/-/g,''):w)}
+function matchQ(i,ws){if(!ws.length)return true;const h=hay(i);return ws.every(w=>h.includes(w)||h.includes(w.replace(/[^a-z0-9]+/g,'')))}
+function filtered(src,ignoreFilters){
+  const u=S.ui,ws=terms();
+  return src.filter(i=>(ignoreFilters||((u.type==='all'||i.type===u.type)&&(!u.genre||i.genre===u.genre)))&&matchQ(i,ws));
 }
 function sorted(arr,how){
   const by={
@@ -398,7 +409,10 @@ function renderResults(){
   let h=hasSample?`<div class="note"><span class="small">These are sample titles so you can see how it looks. Clear them when you add your own.</span><button class="btn" data-act="clearsamples">Clear samples</button></div>`:'';
   if(!canSave)h+=`<div class="note"><span class="small">This browser isn't saving changes. Use Back up in Settings before you close it.</span></div>`;
   if(!S.items.length)h+=`<div class="empty">${EMPTY}<h3>Your shelf is empty</h3><p class="mut">Scan the barcode on the back of a book or DVD to add it.</p><button class="btn pri" data-act="scan">Scan a barcode</button></div>`;
-  else if(!list.length)h+=`<div class="empty"><h3>Nothing matches</h3><p class="mut">Try another search or genre.</p><button class="btn" data-act="resetfilters">Show everything</button></div>`;
+  const ws=terms(),hidden=(u.type!=='all'||u.genre)?filtered(S.items,true).length-list.length:0;
+  if(S.items.length&&ws.length&&list.length)h+=`<div class="hits small mut">${list.length} match${list.length===1?'':'es'} for “${esc(u.q.trim())}”${hidden>0?` <button class="lnk" data-act="clearfilters">${hidden} more hidden by your filters. Show all</button>`:''}</div>`;
+  if(!S.items.length){}
+  else if(!list.length)h+=`<div class="empty"><h3>Nothing matches${ws.length?` “${esc(u.q.trim())}”`:''}</h3><p class="mut">${hidden>0?`${hidden} title${hidden===1?' matches':'s match'}, but your ${u.genre?'genre':'Books or Movies'} filter is hiding ${hidden===1?'it':'them'}.`:'Try fewer words, or check the spelling.'}</p><button class="btn pri" data-act="${hidden>0?'clearfilters':'resetfilters'}">${hidden>0?'Show all types and genres':'Clear the search'}</button></div>`;
   else for(const[k,arr]of groups(list,u.group))h+=(k?`<div class="group"><h3>${esc(k)}</h3><span class="mut small">${arr.length}</span></div>`:'')+itemsHTML(arr);
   $('#results').innerHTML=h;
 }
@@ -420,6 +434,7 @@ function renderMore(){
   $('#main').innerHTML=`<h2 style="margin-top:22px">Settings</h2>
   <div class="sec"><h3>Library name</h3><p class="mut small">Shown at the top of the app.</p><div class="or"><input class="inp" id="nm" value="${esc(S.name)}" maxlength="40" aria-label="Library name"><button class="btn pri" data-act="savename">Save</button></div></div>
   <div class="sec"><h3>Put it on your Home Screen</h3><p class="mut small">On an iPhone, open this page in Safari, tap the Share button, then tap Add to Home Screen. On Android, open it in Chrome, tap the menu, then tap Add to Home screen. It opens full screen like an app.</p></div>
+  <div class="sec" id="syncbox">${syncInner()}</div>
   <div class="sec"><h3>Back up and restore</h3><p class="mut small">Your library is saved in this browser on this device. Back it up now and then, and use the backup to move your library to a new phone or another browser.</p><div class="acts"><button class="btn pri" data-act="backup">Back up</button><button class="btn" data-act="restore">Restore from a backup</button></div></div>
   <div class="sec"><h3>About scanning</h3><p class="mut small">Book barcodes are looked up in Open Library and Google Books. Movie barcodes are looked up in a free product database, which doesn't know every disc, so you may need to type a few details. You can always fix anything by tapping a title and choosing Edit.</p></div>
   <div class="sec"><h3>Start over</h3><p class="mut small">${counts()}</p><div class="acts">${S.items.some(i=>i.sample)?'<button class="btn" data-act="clearsamples">Clear samples</button>':''}<button class="btn dan" data-act="wipe">Delete everything</button></div></div>`;
@@ -698,6 +713,7 @@ document.addEventListener('click',async e=>{
     case 'type':S.ui.type=v;save();renderLibrary();break;
     case 'view':S.ui.view=v;save();renderLibrary();break;
     case 'genre':S.ui.genre=v;save();renderResults();break;
+    case 'clearfilters':S.ui.genre='';S.ui.type='all';save();renderLibrary();break;
     case 'resetfilters':S.ui.q='';S.ui.genre='';S.ui.type='all';save();renderLibrary();break;
     case 'open':openItem(id);break;
     case 'edit':openEdit(id);break;
@@ -730,9 +746,15 @@ document.addEventListener('click',async e=>{
       S.lists=S.lists.filter(l=>!(l.sample&&l.ids.every(x=>sid.has(x))));
       S.lists.forEach(l=>{l.ids=l.ids.filter(x=>!sid.has(x));delete l.sample});
       S.ui.genre='';save();render();toast('Samples cleared. Your shelf is ready.');break}
-    case 'wipe':ask('Delete every title and list in this library? Back up first if you might want them later.','Delete everything',()=>{S.items=[];S.lists=[];S.ui.genre='';save();render();toast('Library cleared')});break;
+    case 'wipe':ask(SY.code?'Delete every title and list in the shared library? This removes them from every phone that shares it. Back up first if you might want them later.':'Delete every title and list in this library? Back up first if you might want them later.','Delete everything',()=>{S.items=[];S.lists=[];S.ui.genre='';save();render();toast('Library cleared')});break;
     case 'savename':S.name=$('#nm').value.trim()||'Home Library';save();render();toast('Name saved');break;
     case 'backup':openBackup();break;
+    case 'sharestart':startSharing();break;
+    case 'sharego':{const b=e.target.closest('button');b.disabled=true;b.textContent='Starting';connect(newCode(),true).then(ok=>{closeSheet();if(ok){S.ui.tab='more';save(true);render();toast('Sharing is on. Now join from the other phone with the code.')}});break}
+    case 'sharejoin':openJoin();break;
+    case 'sharecopy':copyText(showCode(SY.code),'Code');break;
+    case 'shareinvite':navigator.share({title:S.name,text:inviteText()}).catch(()=>{});break;
+    case 'shareleave':ask('Stop sharing on this phone? The titles stay on this phone, but changes will no longer sync. The other phone keeps the shared library.','Stop sharing',leaveShared);break;
     case 'restore':openRestore();break;
     case 'copybackup':copyText(backupData(),'Backup');break;
     case 'download':{
@@ -746,6 +768,7 @@ document.addEventListener('submit',e=>{
   e.preventDefault();
   const f=e.target;
   if(f.id==='ef')return saveForm();
+  if(f.id==='jf')return joinFromForm();
   if(f.id==='typeform'){const c=$('#code').value;stopLive();handleCode(c);return}
   if(f.id==='nf'){
     const val=$('#nfv').value.trim(),act=f.dataset.act2,id=f.dataset.id;
@@ -758,7 +781,7 @@ document.addEventListener('submit',e=>{
 let qt;
 document.addEventListener('input',e=>{
   const t=e.target;
-  if(t.id==='q'){S.ui.q=t.value;clearTimeout(qt);qt=setTimeout(renderResults,120)}
+  if(t.id==='q'){S.ui.q=t.value;clearTimeout(qt);qt=setTimeout(()=>{renderResults();liftSearch()},120)}
   if(t.id==='pq'){const q=t.value.toLowerCase();document.querySelectorAll('#pk label').forEach(l=>l.hidden=!l.dataset.t.includes(q))}
 });
 document.addEventListener('change',async e=>{
@@ -771,7 +794,125 @@ document.addEventListener('change',async e=>{
   if(t.id==='f_cover'&&t.files[0]){try{readForm();D.cover=await shrink(t.files[0],360,.72);rerenderForm()}catch(err){toast("That picture couldn't be used")}}
   if(t.id==='rf'&&t.files[0]){try{restore(await t.files[0].text())}catch(err){toast("That file couldn't be read")}}
 });
+function liftSearch(){const tl=document.querySelector('.tools');if(!tl)return;const top=tl.getBoundingClientRect().top;if(top>8||top<-4)window.scrollTo({top:window.scrollY+top-6,behavior:'smooth'})}
+document.addEventListener('focusin',e=>{if(e.target.id==='q')setTimeout(liftSearch,300)});
+document.addEventListener('keydown',e=>{if(e.target.id==='q'&&e.key==='Enter'){e.preventDefault();clearTimeout(qt);S.ui.q=e.target.value;renderResults();e.target.blur();liftSearch()}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopLive()});
+
+/* shared household library (Firebase) */
+const FB=null; /*FIREBASE_CONFIG*/
+const SYNCKEY='homelib.sync',ALPH='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+let SY=(()=>{try{return JSON.parse(localStorage.getItem(SYNCKEY))||{}}catch(e){return{}}})();
+let db=null,unsub=[],shadow={items:{},lists:{},name:null},ready={},syncState='off',syncMsg='',failToast=false;
+function saveSync(){try{localStorage.setItem(SYNCKEY,JSON.stringify(SY))}catch(e){}}
+function newCode(){const a=new Uint32Array(20);crypto.getRandomValues(a);return Array.from(a,n=>ALPH[n%ALPH.length]).join('')}
+function cleanCode(c){return String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'')}
+function showCode(c){return(c.match(/.{1,4}/g)||[]).join(' ')}
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(Object.assign(new Error('load'),{code:'load'}));document.head.appendChild(s)})}
+function within(p,ms){return Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(Object.assign(new Error('timeout'),{code:'timeout'})),ms))])}
+async function getDb(){
+  if(db)return db;
+  if(!FB)throw Object.assign(new Error('noconfig'),{code:'noconfig'});
+  if(!window.firebase||!window.firebase.firestore){await loadScript('vendor/firebase-app-compat.js');await loadScript('vendor/firebase-firestore-compat.js')}
+  const fb=window.firebase,app=fb.apps.length?fb.app():fb.initializeApp(FB);
+  db=fb.firestore(app);
+  try{await db.enablePersistence({synchronizeTabs:true})}catch(e){}
+  return db;
+}
+const docOf=x=>{const o=JSON.parse(JSON.stringify(x));delete o.sample;return o};
+const sig=x=>JSON.stringify(Object.assign({},x,{sample:0,cover:x.cover?x.cover.length+':'+x.cover.slice(-64):''}));
+function hh(){return db.collection('households').doc(SY.code)}
+function seedShadow(){shadow={items:{},lists:{},name:S.name};for(const k of['items','lists'])for(const x of S[k])if(!x.sample)shadow[k][x.id]=sig(x)}
+function stripSamples(){S.items=S.items.filter(i=>!i.sample);const ids=new Set(S.items.map(i=>i.id));S.lists=S.lists.filter(l=>!l.sample);S.lists.forEach(l=>l.ids=l.ids.filter(x=>ids.has(x)))}
+function push(){
+  if(!SY.code||!db)return;
+  const h=hh(),ops=[];
+  for(const k of['items','lists']){
+    const cur={};
+    for(const x of S[k]){if(x.sample)continue;const s=sig(x);cur[x.id]=s;if(shadow[k][x.id]!==s)ops.push(b=>b.set(h.collection(k).doc(String(x.id)),docOf(x)))}
+    for(const id in shadow[k])if(!(id in cur))ops.push(b=>b.delete(h.collection(k).doc(id)));
+    shadow[k]=cur;
+  }
+  if(shadow.name!==S.name){const nm=S.name;ops.push(b=>b.set(h,{name:nm},{merge:true}));shadow.name=nm}
+  for(let i=0;i<ops.length;i+=400){const b=db.batch();ops.slice(i,i+400).forEach(f=>f(b));b.commit().catch(syncFail)}
+}
+function syncFail(e){
+  const c=e&&e.code||'';
+  syncState='error';
+  syncMsg=c==='permission-denied'?"The cloud database turned this phone away. The rules step in the setup may not be finished.":c==='load'?"The sharing tools couldn't load. Check the internet connection, then reopen the app.":c==='timeout'||c==='unavailable'?"Couldn't reach the cloud. Changes are kept on this phone and will sync when it's back online.":"Sharing hit a problem"+(c?` (${c})`:'')+". Your titles are still saved on this phone.";
+  if(c==='timeout'||c==='unavailable')syncState='offline';
+  if(!failToast){failToast=true;toast(syncMsg)}
+  syncPaint();
+}
+function subscribe(){
+  unsub.forEach(f=>{try{f()}catch(e){}});unsub=[];ready={};
+  const h=hh();
+  for(const k of['items','lists']){
+    unsub.push(h.collection(k).onSnapshot({includeMetadataChanges:true},snap=>{
+      const m=snap.metadata;
+      syncState=m.fromCache?'offline':m.hasPendingWrites?'saving':'live';
+      if(!m.fromCache){failToast=false;syncMsg=''}
+      if(m.fromCache&&snap.empty&&!ready[k]){syncPaint();return}
+      ready[k]=true;
+      const arr=snap.docs.map(d=>d.data()).filter(x=>x&&x.id!=null),cur={};
+      arr.forEach(x=>cur[x.id]=sig(x));
+      const same=Object.keys(cur).length===Object.keys(shadow[k]).length&&Object.keys(cur).every(id=>shadow[k][id]===cur[id]);
+      shadow[k]=cur;
+      if(!same){
+        if(k==='items')S.items=fix({items:arr}).items;
+        else S.lists=fix({lists:arr}).lists;
+        save(true);afterRemote();
+      }else syncPaint();
+    },syncFail));
+  }
+  unsub.push(h.onSnapshot(doc=>{const nm=doc.exists&&doc.data()&&doc.data().name;if(nm&&nm!==S.name){S.name=String(nm);shadow.name=S.name;save(true);afterRemote()}},syncFail));
+}
+function afterRemote(){
+  renderHero();
+  const t=S.ui.tab;
+  if(t==='library'&&$('#results'))renderResults();
+  else if(t==='more')syncPaint();
+  else render();
+}
+function syncPaint(){const b=$('#syncbox');if(b)b.innerHTML=syncInner()}
+function syncInner(){
+  if(!FB)return`<h3>Share with your household</h3><p class="mut small">Soon you'll be able to share one library between phones, so anything either of you scans shows up for both. It needs a free cloud database, which is still being set up.</p>`;
+  if(!SY.code)return`<h3>Share with your household</h3><p class="mut small">Keep one library on more than one phone. Anything either of you scans or edits shows up for both, and the library is kept safe in the cloud if a phone is lost or cleared. The titles already on this phone come along.</p><div class="acts"><button class="btn pri" data-act="sharestart">Start a shared library</button><button class="btn" data-act="sharejoin">Join with a code</button></div>`;
+  const st={live:['on','Shared and up to date'],saving:['on','Saving your changes'],offline:['off','Offline. Changes will sync when you reconnect'],error:['bad','Not syncing right now'],off:['off','Connecting']}[syncState]||['off','Connecting'];
+  return`<h3>Shared with your household</h3><p class="sync ${st[0]}"><span class="dot"></span>${esc(st[1])}</p>${syncMsg?`<p class="mut small">${esc(syncMsg)}</p>`:''}
+  <p class="mut small">To add another phone, open this app on it, go to Settings, tap Join with a code, and enter this code. Keep it private, since anyone with it can see and change the library.</p>
+  <div class="code" id="hcode">${esc(showCode(SY.code))}</div>
+  <div class="acts"><button class="btn pri" data-act="sharecopy">Copy the code</button>${navigator.share?'<button class="btn" data-act="shareinvite">Send an invite</button>':''}<button class="btn" data-act="shareleave">Stop sharing on this phone</button></div>`;
+}
+function inviteText(){return`Join our home library. Open ${location.origin+location.pathname}#join=${SY.code} on your phone. If you already have the app on your Home Screen, open it, go to Settings, tap Join with a code, and enter ${showCode(SY.code)}`}
+async function connect(code,isNew){
+  syncState='off';syncMsg='';failToast=false;
+  try{
+    await getDb();
+    const ref=db.collection('households').doc(code);
+    if(isNew)await within(ref.set({name:S.name,created:Date.now()},{merge:true}),15000);
+    else{
+      const doc=await within(ref.get({source:'server'}),15000);
+      if(!doc.exists){toast("No shared library uses that code. Check it and try again.");return false}
+      const nm=doc.data()&&doc.data().name;if(nm)S.name=String(nm);
+    }
+    stripSamples();
+    SY={code};saveSync();
+    shadow={items:{},lists:{},name:S.name};
+    save(true);push();subscribe();render();
+    return true;
+  }catch(e){syncFail(e);syncState='off';if(e.code!=='load')toast(e.code==='permission-denied'?"The cloud database turned this phone away. The rules step in the setup may not be finished.":e.code==='timeout'?"Couldn't reach the cloud. Check the connection and try again.":"That didn't work. Your titles are still on this phone.");return false}
+}
+function leaveShared(){unsub.forEach(f=>{try{f()}catch(e){}});unsub=[];SY={};saveSync();syncState='off';syncMsg='';render();toast("This phone stopped sharing. Its titles are still here.")}
+function openJoin(pre){sheet(`<h2>Join a shared library</h2><p class="mut small">Enter the code from the other phone. It's in that phone's Settings, under Shared with your household. Titles already on this phone are added to the shared library.</p><form id="jf"><input class="inp" id="jc" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD EFGH JKMN PQRS TUVW" value="${esc(pre?showCode(pre):'')}" aria-label="Household code"><div class="bar"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn pri" type="submit">Join</button></div></form>`);if(!pre)setTimeout(()=>{const c=$('#jc');c&&c.focus()},50)}
+async function joinFromForm(){const code=cleanCode($('#jc').value);if(code.length!==20){toast('The code is 20 letters and numbers');return}if(code===SY.code){closeSheet();toast("You're already in this shared library");return}const b=$('#jf button[type=submit]');b.disabled=true;b.textContent='Joining';if(SY.code){unsub.forEach(f=>{try{f()}catch(e){}});unsub=[];SY={};saveSync()}const ok=await connect(code,false);if(ok){closeSheet();S.ui.tab='library';save(true);render();toast('Joined. This phone now shares the library.')}else{b.disabled=false;b.textContent='Join'}}
+function startSharing(){sheet(`<h2>Start a shared library?</h2><p>The ${S.items.filter(i=>!i.sample).length} title${S.items.filter(i=>!i.sample).length===1?'':'s'} on this phone move to a private cloud library. You'll get a code to enter on the other phone.</p>${S.items.some(i=>i.sample)?'<p class="mut small">The sample titles stay behind.</p>':''}<div class="bar"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="sharego">Start sharing</button></div>`)}
+(function syncBoot(){
+  const m=/^#join=([A-Za-z0-9 -]{16,40})$/.exec(decodeURIComponent(location.hash||''));
+  if(m){try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}
+  if(FB&&SY.code){seedShadow();getDb().then(()=>{push();subscribe()}).catch(syncFail)}
+  if(FB&&m){const c=cleanCode(m[1]);if(c.length===20&&c!==SY.code)setTimeout(()=>openJoin(c),400)}
+})();
 
 if(!canSave)toast("This browser isn't saving changes. Back up from Settings before you close it.");
 render();
